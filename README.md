@@ -27,8 +27,8 @@ npm run build
 npx cap add android      # solo la primera vez
 npm run android:debug    # sync + parche + gradle assembleDebug
 ```
-En GitHub: `.github/workflows/android-apk.yml` compila y sube el APK como artefacto (`DirectorIA-v2_1_0-debug.apk`).
-Para copiarlo al teléfono: `scripts/install-to-phone.sh out/DirectorIA-v2_1_0-debug.apk` (usa `adb push` a `/sdcard/Download`).
+En GitHub: `.github/workflows/android-apk.yml` compila y sube el APK como artefacto (`DirectorIA-v2_2_0-debug.apk`).
+Para copiarlo al teléfono: `scripts/install-to-phone.sh out/DirectorIA-v2_2_0-debug.apk` (usa `adb push` a `/sdcard/Download`).
 
 ## FreeLLMAPI local: valores por defecto (Termux)
 `directoria-termux.sh` ya no necesita parámetros: antes de compilar ejecuta `scripts/freellmapi-detect.mjs`, que

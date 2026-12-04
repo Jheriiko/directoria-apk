@@ -17,6 +17,9 @@ export interface Plan {
   motionPrompt: string;
   negativePrompt: string;
   voiceover: string;
+  /** Solo en el modo de opciones: nombre corto y resumen (en español) para elegir la escena. */
+  title?: string;
+  summary?: string;
 }
 
 export const NEGATIVE_BASE =
@@ -58,6 +61,7 @@ export function sceneLock(p: Plan): string {
     `Location: ${p.location}.`,
     `Lighting: ${p.lighting}.`,
     `Camera: ${p.camera}, locked off, no movement.`,
+    `Composition: subject and objects stay centered in the upper four fifths of the frame with margin from the edges; the bottom fifth of the frame is a plain, empty, uncluttered surface with no hands, faces or objects.`,
     `Only these objects exist in the scene: ${p.props.join(", ")}.`,
     `Continuity: ${handRule(p)}. White or gray PVC only, no copper. Already assembled joints are clean, ` +
       `with no visible glue outside. No text, numbers, phone numbers or logos anywhere.`,
@@ -113,6 +117,16 @@ REGLAS INQUEBRANTABLES:
 5. Plomeria en Colombia: SOLO PVC blanco o gris. Prohibido cobre.
 6. Cero texto, numeros, telefonos o logos con letras en la imagen o el video. El rotulo se pone despues.
 7. Camara fija. Un solo plano continuo. El final es estatico.
+8. COMPOSICION con espacio para el rotulo: el sujeto y los objetos quedan centrados en los cuatro quintos superiores del encuadre, con margen a los bordes; el quinto inferior queda LIBRE (superficie lisa, piso, mesa o pared), sin manos, caras ni objetos. El rotulo con el contacto se agrega despues en esa franja.
+9. Si recibes una IMAGEN DE REFERENCIA, usala solo para fijar el lugar, los materiales y el objeto reales; no copies textos, logos ni telefonos que aparezcan en ella, ni las personas.
+`.trim();
+
+export const DIRECTOR_OPTIONS_SYSTEM = `
+${DIRECTOR_SYSTEM}
+
+MODO OPCIONES (sustituye el formato de salida anterior): devuelve SOLO este JSON valido, sin markdown:
+{"options": [ {<todas las claves del plan anterior>, "title": "nombre corto en espanol, maximo 4 palabras", "summary": "una frase en espanol que cuenta como se vera el reel"}, {...}, {...} ]}
+Entrega exactamente 3 opciones DISTINTAS entre si (otro lugar fijo, otro encuadre, otro objeto activo o otra accion simple) y las tres cumplen TODAS las reglas inquebrantables. Si hay imagen de referencia, las tres parten de ella.
 `.trim();
 
 export const AUDITOR_SYSTEM = `
@@ -122,6 +136,7 @@ Revisa: (1) cada mano tiene exactamente 5 dedos y anatomia natural; no hay manos
 (4) el objeto activo esta en la mano asignada; (5) tuberia y accesorios son PVC, nunca cobre;
 (6) no hay texto, numeros, telefonos ni logos; (7) la fisica es plausible (gravedad, apoyo, proporciones, sombras);
 (8) cara y cuerpo sin deformaciones; (9) las uniones ya armadas estan limpias, sin pegante visible por fuera.
+(10) el quinto inferior del encuadre esta libre: es violacion solo si una mano, una cara o un objeto importante lo invade (ahi va el rotulo).
 Si hay DOS imagenes (la primera es INICIO, la segunda es FINAL) revisa ademas: misma persona, misma ropa, mismo lugar,
 misma luz, misma camara, mismo objeto y en la misma mano, sin objetos que aparezcan o desaparezcan sin razon.
 Responde SOLO JSON valido:

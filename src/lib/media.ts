@@ -90,7 +90,7 @@ export async function overlayLabel(
   });
   const W = el.videoWidth || 720;
   const H = el.videoHeight || 1280;
-  const k = W / 720;
+  const k = Math.min(W, H) / 720;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;

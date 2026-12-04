@@ -8,7 +8,7 @@ import {
   RoleId,
 } from "./config";
 import { ensureOk, HttpError, netFetch } from "./http";
-import { AUDITOR_SYSTEM, DIRECTOR_SYSTEM, Plan, sceneLock, videoPrompt } from "./rules";
+import { AUDITOR_SYSTEM, DIRECTOR_OPTIONS_SYSTEM, DIRECTOR_SYSTEM, Plan, sceneLock, videoPrompt } from "./rules";
 
 export type LogLevel = "info" | "ok" | "warn" | "error";
 export type LogFn = (level: LogLevel, msg: string) => void;
@@ -463,29 +463,13 @@ async function chatJson(
     : oaChat(ep, roleId, model, system, text, images, temp);
 }
 
-export async function planScene(
-  cfg: AppConfig,
-  brief: string,
-  brand: { brandName: string; location: string; wardrobe: string },
-  aspect: string,
-  log: LogFn
-): Promise<Plan> {
-  const userText = JSON.stringify({
-    encargo: brief,
-    formato: aspect,
-    duracionSegundos: cfg.videoSeconds,
-    marca: brand.brandName,
-    ciudad: brand.location,
-    vestuarioBase: brand.wardrobe,
-  });
-  const required = ["characterIdentity", "wardrobe", "location", "lighting", "camera", "activeProp", "startImagePrompt", "endImagePrompt", "motionPrompt"];
-  const { value } = await runWithFallback("Directora", cfg.roles.director, log, async (ep, model) => {
-    const j = extractJson(await chatJson("director", ep, model, DIRECTOR_SYSTEM, userText, [], 0.2));
-    for (const k of required) {
-      if (!j[k] || typeof j[k] !== "string") throw new Error(`El plan no trae "${k}".`);
-    }
-    return j;
-  });
+const PLAN_REQUIRED = ["characterIdentity", "wardrobe", "location", "lighting", "camera", "activeProp", "startImagePrompt", "endImagePrompt", "motionPrompt"];
+
+function hasPlanKeys(j: Json): boolean {
+  return !!j && PLAN_REQUIRED.every((k) => typeof j[k] === "string" && j[k]);
+}
+
+function toPlan(value: Json): Plan {
   return {
     characterIdentity: value.characterIdentity,
     wardrobe: value.wardrobe,
@@ -500,7 +484,82 @@ export async function planScene(
     motionPrompt: value.motionPrompt,
     negativePrompt: String(value.negativePrompt || ""),
     voiceover: String(value.voiceover || ""),
+    title: value.title ? String(value.title) : undefined,
+    summary: value.summary ? String(value.summary) : undefined,
   };
+}
+
+function directorInput(
+  brief: string,
+  brand: { brandName: string; location: string; wardrobe: string },
+  aspect: string,
+  seconds: number,
+  ref?: ImgData
+): string {
+  return JSON.stringify({
+    encargo: brief,
+    formato: aspect,
+    duracionSegundos: seconds,
+    marca: brand.brandName,
+    ciudad: brand.location,
+    vestuarioBase: brand.wardrobe,
+    imagenReferencia: ref ? "adjunta: usala para el lugar, materiales y objeto reales" : "ninguna",
+  });
+}
+
+/** Si la foto de referencia hace fallar a la Directora (p. ej. su modelo no ve imágenes), se sigue sin ella. */
+async function withRefFallback<T>(ref: ImgData | undefined, log: LogFn, fn: (r?: ImgData) => Promise<T>): Promise<T> {
+  if (!ref) return fn(undefined);
+  try {
+    return await fn(ref);
+  } catch (e) {
+    log("warn", `La Directora no pudo usar la foto de referencia (${String((e as Error)?.message || e).slice(0, 120)}). Sigo sin ella.`);
+    return fn(undefined);
+  }
+}
+
+export async function planScene(
+  cfg: AppConfig,
+  brief: string,
+  brand: { brandName: string; location: string; wardrobe: string },
+  aspect: string,
+  log: LogFn,
+  ref?: ImgData
+): Promise<Plan> {
+  const userText = directorInput(brief, brand, aspect, cfg.videoSeconds, ref);
+  const value = await withRefFallback(ref, log, async (r) => {
+    const out = await runWithFallback("Directora", cfg.roles.director, log, async (ep, model) => {
+      const j = extractJson(await chatJson("director", ep, model, DIRECTOR_SYSTEM, userText, r ? [r] : [], 0.2));
+      for (const k of PLAN_REQUIRED) {
+        if (!j[k] || typeof j[k] !== "string") throw new Error(`El plan no trae "${k}".`);
+      }
+      return j;
+    });
+    return out.value;
+  });
+  return toPlan(value);
+}
+
+/** Una sola llamada de texto que devuelve hasta 3 escenas distintas para elegir antes de gastar imágenes o video. */
+export async function planOptions(
+  cfg: AppConfig,
+  brief: string,
+  brand: { brandName: string; location: string; wardrobe: string },
+  aspect: string,
+  log: LogFn,
+  ref?: ImgData
+): Promise<Plan[]> {
+  const userText = directorInput(brief, brand, aspect, cfg.videoSeconds, ref);
+  const list = await withRefFallback(ref, log, async (r) => {
+    const out = await runWithFallback("Directora", cfg.roles.director, log, async (ep, model) => {
+      const j = extractJson(await chatJson("director", ep, model, DIRECTOR_OPTIONS_SYSTEM, userText, r ? [r] : [], 0.6));
+      const arr: Json[] = Array.isArray(j.options) ? j.options.filter(hasPlanKeys) : hasPlanKeys(j) ? [j] : [];
+      if (arr.length === 0) throw new Error("La Directora no devolvió escenas válidas.");
+      return arr;
+    });
+    return out.value;
+  });
+  return list.slice(0, 3).map(toPlan);
 }
 
 export async function auditImages(

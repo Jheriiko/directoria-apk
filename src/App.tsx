@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { ChangeEvent, useMemo, useState } from "react";
 import { Clapperboard, Download, Image as ImageIcon, Lock, LockOpen, Play, ShieldCheck, SlidersVertical, Sparkles, Video } from "lucide-react";
 import EnginesTab from "./components/EnginesTab";
 import ImageCard, { StudioAudit, StudioImg } from "./components/ImageCard";
@@ -15,12 +15,14 @@ import {
 } from "./lib/config";
 import { imageFromFile, overlayLabel, saveFile } from "./lib/media";
 import {
+  ImgData,
   LogFn,
   LogLevel,
   VideoJob,
   auditImages,
   generateImage,
   isQuotaError,
+  planOptions,
   planScene,
   pollVideo,
   startVideo,
@@ -60,6 +62,8 @@ export default function App() {
   const [newContact, setNewContact] = useState("");
 
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [options, setOptions] = useState<Plan[] | null>(null);
+  const [refImg, setRefImg] = useState<(ImgData & { dataUrl: string; name: string }) | null>(null);
   const [startImg, setStartImg] = useState<StudioImg | null>(null);
   const [endImg, setEndImg] = useState<StudioImg | null>(null);
   const [cont, setCont] = useState<StudioAudit | null>(null);
@@ -143,18 +147,51 @@ export default function App() {
 
   const label = (w: Which) => (w === "start" ? "inicial" : "final");
 
+  /* ───────────── Encargo: foto de referencia ───────────── */
+  const onPickRef = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const d = await imageFromFile(file);
+      setRefImg({ ...d, dataUrl: `data:${d.mime};base64,${d.b64}`, name: file.name || "foto" });
+      log("info", `Foto de referencia cargada (${file.name || "sin nombre"}).`);
+    } catch (err) {
+      log("error", `No se pudo cargar la foto de referencia: ${String((err as Error)?.message || err)}`);
+    }
+  };
+
   /* ───────────── Encargo: planear ───────────── */
+  const adoptPlan = (raw: Plan) => {
+    const { plan: p, fixes } = shieldPlan(raw);
+    fixes.forEach((f) => log("warn", `Blindaje: ${f}`));
+    resetStudio();
+    setPlan(p);
+    log("ok", "Escena lista. Genera la imagen inicial o súbela desde tu teléfono.");
+  };
+
   const doPlan = async () => {
     if (!brief.trim() || busy) return;
     setTab("studio");
-    setBusy("La directora está planeando…");
+    setBusy("La directora está pensando 3 escenas…");
     resetStudio();
+    setOptions(null);
     try {
-      const raw = await planScene(cfg, brief, brand, aspect, log);
-      const { plan: p, fixes } = shieldPlan(raw);
-      fixes.forEach((f) => log("warn", `Blindaje: ${f}`));
-      setPlan(p);
-      log("ok", "Plan listo. Genera la imagen inicial o súbela desde tu teléfono.");
+      let opts: Plan[] = [];
+      try {
+        opts = await planOptions(cfg, brief, brand, aspect, log, refImg || undefined);
+      } catch (e) {
+        log("warn", `No pude generar opciones (${String((e as Error)?.message || e).slice(0, 160)}). Planeo una sola escena.`);
+      }
+      if (opts.length > 1) {
+        setPlan(null);
+        setOptions(opts);
+        log("ok", `${opts.length} escenas listas: elige una en Estudio.`);
+      } else {
+        const raw = opts[0] ?? (await planScene(cfg, brief, brand, aspect, log, refImg || undefined));
+        setOptions(null);
+        adoptPlan(raw);
+      }
     } catch (e) {
       log("error", `Planeación falló: ${String((e as Error)?.message || e)}`);
     } finally {
@@ -179,13 +216,15 @@ export default function App() {
         const prompt =
           (which === "end"
             ? "Use the attached image as the exact reference for the same person, outfit, location, lighting, camera and props. Generate the FINAL frame of the action. "
-            : "") +
+            : refImg
+              ? "Use the attached photo only as a visual reference for the real setting, materials and products; do not reproduce any text, logos, phone numbers or people from it. "
+              : "") +
           `${base} ${sceneLock(plan)} Photorealistic, natural anatomy, each hand with exactly five fingers.` +
           (fix ? ` CORRECTION REQUIRED: ${fix}` : "") +
           ` Avoid: ${plan.negativePrompt}.`;
         let data;
         try {
-          data = await generateImage(cfg, prompt, aspect, which === "end" && startImg ? startImg : undefined, log);
+          data = await generateImage(cfg, prompt, aspect, which === "end" && startImg ? startImg : which === "start" && refImg ? refImg : undefined, log);
         } catch (e) {
           log("error", `Imagen falló: ${String((e as Error)?.message || e)}`);
           if (isQuotaError(e)) {
@@ -397,6 +436,27 @@ export default function App() {
             </div>
 
             <div className="bg-[#1d2127] border border-[#2E343B] rounded-xl p-4 space-y-3">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#D4AF37]">Foto de referencia (opcional)</div>
+              <p className="text-[11px] text-[#A0AAB5]">
+                La directora la usa para tomar el lugar, los materiales y el objeto reales. No se copian textos, logos ni personas.
+              </p>
+              {refImg ? (
+                <div className="flex items-center gap-3">
+                  <img src={refImg.dataUrl} alt="Referencia" className="w-16 h-16 rounded-lg object-cover border border-[#2E343B]" />
+                  <div className="flex-1 text-[11px] text-[#A0AAB5] truncate">{refImg.name}</div>
+                  <button type="button" onClick={() => setRefImg(null)} className="px-3 py-2 rounded-lg bg-[#2E343B] text-[11px] font-bold">
+                    Quitar
+                  </button>
+                </div>
+              ) : (
+                <label className="block w-full text-center py-2.5 rounded-lg bg-[#2E343B] text-xs font-bold cursor-pointer">
+                  Elegir de galería o archivos
+                  <input type="file" accept="image/*" className="hidden" onChange={onPickRef} />
+                </label>
+              )}
+            </div>
+
+            <div className="bg-[#1d2127] border border-[#2E343B] rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#D4AF37]">2. Marca</span>
                 <ShieldCheck className="w-4 h-4 text-[#F57C00]" />
@@ -441,16 +501,41 @@ export default function App() {
               disabled={!!busy}
               className="w-full py-4 rounded-xl bg-[#F57C00] text-[#141619] font-black text-sm flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              <Sparkles className="w-5 h-5" /> PLANEAR (NO GASTA VIDEO)
+              <Sparkles className="w-5 h-5" /> PLANEAR 3 ESCENAS (NO GASTA VIDEO)
             </button>
           </section>
         )}
 
         {tab === "studio" && (
           <section className="space-y-4">
+            {options && !plan && (
+              <div className="space-y-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[#D4AF37]">Elige la escena</h2>
+                {options.map((o, i) => (
+                  <div key={i} className="bg-[#1d2127] border border-[#2E343B] rounded-xl p-4 space-y-1.5 text-xs">
+                    <div className="font-extrabold text-[#F57C00] text-sm">
+                      {i + 1}. {o.title || `Opción ${i + 1}`}
+                    </div>
+                    {o.summary && <p>{o.summary}</p>}
+                    <p className="text-[#A0AAB5]"><strong>Lugar:</strong> {o.location}</p>
+                    <p className="text-[#A0AAB5]"><strong>Objeto:</strong> {o.activeProp}</p>
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      onClick={() => adoptPlan(o)}
+                      className="w-full mt-2 py-2.5 rounded-lg bg-[#F57C00] text-[#141619] font-black text-xs disabled:opacity-50"
+                    >
+                      USAR ESTA ESCENA
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {plan && (
               <div className="bg-[#1d2127] border border-[#2E343B] rounded-xl p-4 space-y-1.5 text-xs">
                 <h2 className="font-bold uppercase tracking-wider text-[#D4AF37]">Biblia de escena</h2>
+                {plan.title && <p><strong>Escena:</strong> {plan.title}</p>}
                 <p><strong>Lugar:</strong> {plan.location}</p>
                 <p><strong>Persona:</strong> {plan.characterIdentity}</p>
                 <p>
@@ -458,6 +543,19 @@ export default function App() {
                 </p>
                 <p className="text-[#A0AAB5]"><strong>Movimiento:</strong> {plan.motionPrompt}</p>
                 <p className="text-[#A0AAB5]"><strong>Locución sugerida:</strong> {plan.voiceover}</p>
+                {options && options.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => {
+                      setPlan(null);
+                      resetStudio();
+                    }}
+                    className="w-full mt-2 py-2 rounded-lg bg-[#2E343B] text-[11px] font-bold disabled:opacity-50"
+                  >
+                    Elegir otra escena (se pierden las imágenes de esta)
+                  </button>
+                )}
               </div>
             )}
 
